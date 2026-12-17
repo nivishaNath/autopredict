@@ -1,0 +1,99 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AutoPredict</title>
+<meta name="claude:search" content="AutoPredict is a browser-based machine learning demo. Upload a CSV or load sample data, pick a column, train a random forest, then see test scores, feature importance and try predictions. A simple AutoML portfolio project.">
+<style>
+:root{--bg:#f5f7fb;--card:#fff;--ink:#17202e;--mut:#5b6678;--line:#dde3ee;--acc:#3b5bdb;--on:#fff;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--bg:#0f131b;--card:#181e29;--ink:#e8ecf4;--mut:#98a3b8;--line:#2b3445;--acc:#8ea2ff;--on:#0f131b;color-scheme:dark}}
+:root[data-theme=dark]{--bg:#0f131b;--card:#181e29;--ink:#e8ecf4;--mut:#98a3b8;--line:#2b3445;--acc:#8ea2ff;--on:#0f131b;color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 system-ui,sans-serif}
+main{max-width:820px;margin:auto;padding:24px 16px}h1{font-size:2.2rem;margin:0}p{color:var(--mut)}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px;margin:16px 0;overflow-x:auto}h2{margin:0 0 10px;font-size:1.15rem}
+button,select,input{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:8px 12px;max-width:100%}
+button.p{background:var(--acc);color:var(--on);border-color:var(--acc);cursor:pointer}
+.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px}label{display:block;font-size:.85rem;color:var(--mut)}label>*{display:block;width:100%;color:var(--ink)}
+.big{font-size:1.8rem;font-weight:700;color:var(--acc)}td,th{border:1px solid var(--line);padding:4px 12px;text-align:right}table{border-collapse:collapse}
+.bar{display:grid;grid-template-columns:minmax(90px,35%) 1fr;gap:8px;font-size:.85rem}.bar i{background:var(--acc);height:10px;border-radius:5px;align-self:center}
+</style></head><body><main>
+<h1>AutoPredict</h1><p>Pick a table of data, choose a column, and get a tested prediction model. Your file stays in your browser.</p>
+<section><h2>1. Load data</h2><input type="file" id="file" accept=".csv"> <button id="demo">Try sample data</button><p id="info"></p></section>
+<section id="setup" hidden><h2>2. Set up</h2><label>Column to predict<select id="target"></select></label><p>Columns to use (untick IDs or anything that gives away the answer):</p><div class="g" id="cols"></div><p><button class="p" id="go">Train model</button> <span id="msg" role="status"></span></p></section>
+<div id="out" hidden><section><h2>3. Results on unseen rows</h2><div id="res"></div></section><section><h2>What the model relies on</h2><div id="imp"></div></section>
+<section><h2>4. Try a prediction</h2><div class="g" id="form"></div><p><button class="p" id="pred">Predict</button></p><div id="ans" class="big"></div></section></div>
+<section><h2>Case study: employee stress</h2><p>25,000 records, three stress levels. The stress score defined the level, so it was removed to avoid leakage. A scikit-learn Random Forest reached <b>83% accuracy</b> on 5,000 test rows. Weekly work hours and workload rating mattered most. This web version uses its own lighter forest, so its scores will differ.</p></section>
+<p>Built by Nivisha. A learning project: don’t use it to make decisions about people.</p>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
+<script>
+//core
+let seed=42;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=rnd()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
+function tree(X,y,idx,k,m,depth){
+ const stat=()=>k?{n:0,c:new Array(k).fill(0)}:{n:0,s:0,q:0};
+ const add=(o,v)=>{o.n++;if(k)o.c[v]++;else{o.s+=v;o.q+=v*v}};
+ const bad=o=>k?o.n-o.c.reduce((a,c)=>a+c*c,0)/o.n:o.q-o.s*o.s/o.n;
+ const all=stat();idx.forEach(i=>add(all,y[i]));
+ const leaf={v:k?all.c.map(c=>c/all.n):all.s/all.n};
+ if(!depth||idx.length<8||bad(all)<1e-9)return leaf;
+ let best=null,score=bad(all)-1e-9;
+ for(const f of shuffle(X[0].map((_,i)=>i)).slice(0,m))for(let t=0;t<16;t++){
+  const v=X[idx[rnd()*idx.length|0]][f],L=stat(),R=stat();
+  for(const i of idx)add(X[i][f]<=v?L:R,y[i]);
+  if(L.n<3||R.n<3)continue;const s=bad(L)+bad(R);if(s<score){score=s;best={f,v}}}
+ if(!best)return leaf;
+ const go=left=>tree(X,y,idx.filter(i=>(X[i][best.f]<=best.v)===left),k,m,depth-1);
+ return{f:best.f,t:best.v,l:go(true),r:go(false)}}
+const walk=(t,x)=>{while(t.v===undefined)t=x[t.f]<=t.t?t.l:t.r;return t.v};
+function predict(F,x,k){if(!k)return F.reduce((a,t)=>a+walk(t,x),0)/F.length;
+ const p=new Array(k).fill(0);F.forEach(t=>walk(t,x).forEach((v,i)=>p[i]+=v/F.length));return p}
+const top=p=>p.indexOf(Math.max(...p));
+function score(y,p,k){if(!k){const m=y.reduce((a,b)=>a+b,0)/y.length;return 1-y.reduce((a,v,i)=>a+(v-p[i])**2,0)/(y.reduce((a,v)=>a+(v-m)**2,0)||1)}
+ let s=0,n=0;for(let c=0;c<k;c++){let tp=0,fp=0,fn=0;y.forEach((v,i)=>{if(v===c&&p[i]===c)tp++;else if(p[i]===c)fp++;else if(v===c)fn++});if(tp+fp+fn){s+=2*tp/(2*tp+fp+fn);n++}}return s/n}
+function train(rows,target,features){
+ seed=42;rows=shuffle(rows.filter(r=>r[target]!==''&&r[target]!=null)).slice(0,6000);
+ if(rows.length<50)throw Error('Need at least 50 rows.');if(!features.length)throw Error('Tick at least one column.');
+ const isNum=c=>rows.every(r=>r[c]===''||Number.isFinite(+r[c]));
+ const uniq=[...new Set(rows.map(r=>r[target]))],reg=isNum(target)&&uniq.length>20;
+ if(!reg&&(uniq.length<2||uniq.length>20))throw Error('The target needs 2 to 20 categories, or many numbers.');
+ const classes=reg?null:uniq.sort(),k=reg?0:classes.length,cut=rows.length*.8|0;
+ const cols=features.map(c=>{if(isNum(c)){const v=rows.slice(0,cut).filter(r=>r[c]!=='').map(r=>+r[c]).sort((a,b)=>a-b);return{c,num:true,med:v[v.length>>1]||0}}
+  return{c,num:false,vals:[...new Set(rows.map(r=>r[c]))].sort()}});
+ const enc=r=>cols.map(o=>o.num?(r[o.c]===''?o.med:+r[o.c]):o.vals.indexOf(r[o.c]));
+ const X=rows.map(enc),y=rows.map(r=>reg?+r[target]:classes.indexOf(r[target]));
+ const p=cols.length,m=Math.min(p,Math.max(3,Math.ceil(reg?p/3:Math.sqrt(p)))),ids=[...Array(cut).keys()];
+ const F=Array.from({length:30},()=>tree(X,y,ids.map(()=>rnd()*cut|0),k,m,10));
+ const Xt=X.slice(cut),yt=y.slice(cut),guess=x=>k?top(predict(F,x,k)):predict(F,x,0),pt=Xt.map(guess);
+ const S=Xt.slice(0,500),ys=yt.slice(0,500),base=score(ys,S.map(guess),k);
+ const imp=cols.map((o,f)=>{const s=shuffle(S.map(x=>x[f]));return[o.c,base-score(ys,S.map((x,i)=>{const z=x.slice();z[f]=s[i];return guess(z)}),k)]}).sort((a,b)=>b[1]-a[1]);
+ const tr=y.slice(0,cut),mean=tr.reduce((a,b)=>a+b,0)/cut,cnt=reg?null:classes.map((_,c)=>tr.filter(v=>v===c).length);
+ return{F,k,classes,cols,enc,imp,yt,pt,n:rows.length,f:score(yt,pt,k),baseF:score(yt,yt.map(()=>k?top(cnt):mean),k),
+  acc:reg?null:yt.filter((v,i)=>v===pt[i]).length/yt.length}}
+//ui
+const $=id=>document.getElementById(id);let data=[],model;
+const el=(tag,text,parent)=>{const e=document.createElement(tag);if(text!=null)e.textContent=text;if(parent)parent.append(e);return e};
+function load(rows,note){data=rows;const c=Object.keys(rows[0]||{});if(c.length<2){$('info').textContent='That file needs at least two columns.';return}
+ $('info').textContent=`${note}: ${rows.length} rows, ${c.length} columns.`;$('target').replaceChildren();c.forEach(n=>el('option',n,$('target')));$('target').value=c[c.length-1];$('setup').hidden=false;columns()}
+function columns(){$('cols').replaceChildren();$('out').hidden=true;const t=$('target').value;
+ Object.keys(data[0]).filter(c=>c!==t).forEach(c=>{const sample=data.slice(0,2000),u=new Set(sample.map(r=>r[c])),ys=new Set(sample.map(r=>r[t]));
+  const id=u.size===sample.length&&sample.every(r=>!String(r[c]).includes('.'));
+  const map=new Map();sample.forEach(r=>{(map.get(r[c])||map.set(r[c],new Set()).get(r[c])).add(r[t])});
+  const leak=ys.size<=20&&u.size<sample.length/5&&[...map.values()].every(s=>s.size===1)&&u.size>1;
+  const l=el('span',null,$('cols')),b=el('input',null,l);b.type='checkbox';b.value=c;b.checked=!(id||leak);l.append(' '+c+(leak?' (possible leakage)':id?' (looks like an ID)':''))})}
+$('target').onchange=columns;$('cols').onchange=()=>$('out').hidden=true;
+$('file').onchange=e=>{const f=e.target.files[0];if(f)Papa.parse(f,{header:true,skipEmptyLines:true,complete:r=>load(r.data,f.name)})};
+$('demo').onclick=()=>{seed=7;load(Array.from({length:1500},()=>{const h=35+rnd()*25|0,s=(4.5+rnd()*4).toFixed(1),m=1+rnd()*10|0,mode=['Office','Hybrid','Remote'][rnd()*3|0],v=(h-45)/6-(s-6.5)-(m-5)/3+rnd()-.5;
+ return{weekly_work_hours:String(h),sleep_hours:s,manager_support:String(m),work_mode:mode,stress_level:v>1?'High':v<-1?'Low':'Medium'}}),'Made-up sample data')};
+$('go').onclick=()=>{$('msg').textContent='Training…';$('go').disabled=true;$('out').hidden=true;setTimeout(()=>{try{
+ model=train(data,$('target').value,[...$('cols').querySelectorAll('input:checked')].map(b=>b.value));show();$('msg').textContent=''}catch(e){$('msg').textContent=e.message}$('go').disabled=false},30)};
+function show(){const m=model,res=$('res');res.replaceChildren();
+ el('div',m.k?`${(m.acc*100).toFixed(1)}% accuracy`:`R² ${m.f.toFixed(2)}`,res).className='big';
+ el('p',`${m.k?'Macro F1':'R²'} ${m.f.toFixed(2)}, against ${m.baseF.toFixed(2)} for a simple guess. Used ${m.n} rows: 80% to train, 20% to test.`,res);
+ if(m.k){const t=el('table',null,res),h=el('tr',null,t);el('th','Actual ↓ / Predicted →',h);m.classes.forEach(c=>el('th',c,h));
+  m.classes.forEach((c,i)=>{const r=el('tr',null,t);el('th',c,r);m.classes.forEach((_,j)=>el('td',m.yt.filter((v,n)=>v===i&&m.pt[n]===j).length,r))})}
+ $('imp').replaceChildren();const max=Math.max(...m.imp.map(a=>a[1]),.001);
+ m.imp.forEach(([c,v])=>{const d=el('div',null,$('imp'));d.className='bar';el('span',c,d);el('i',null,d).style.width=Math.max(0,v/max*100)+'%'});
+ $('form').replaceChildren();$('ans').textContent='';m.cols.forEach(o=>{const l=el('label',o.c,$('form')),i=el(o.num?'input':'select',null,l);i.name=o.c;if(o.num){i.type='number';i.step='any';i.value=o.med}else o.vals.forEach(v=>el('option',v,i))});$('out').hidden=false}
+$('pred').onclick=()=>{const m=model,r={};$('form').querySelectorAll('[name]').forEach(i=>r[i.name]=i.value);const p=predict(m.F,m.enc(r),m.k);
+ $('ans').textContent=m.k?`${m.classes[top(p)]} (${(p[top(p)]*100).toFixed(0)}% of tree votes)`:p.toFixed(2)};
+</script></body></html>
